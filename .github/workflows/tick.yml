@@ -1,0 +1,43 @@
+name: tick
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tick
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run the notification tick
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 90 --retry 2 --retry-delay 5 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://relight-ua.vercel.app/api/cron
+          echo
+
+      # GitHub pauses scheduled workflows of public repositories after 60 days without activity.
+      - name: Keep the schedule alive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          last=$(gh api "repos/$REPO/commits?per_page=1" --jq '.[0].commit.committer.date')
+          age=$(( ( $(date +%s) - $(date -d "$last" +%s) ) / 86400 ))
+          if [ "$age" -ge 45 ]; then
+            sha=$(gh api "repos/$REPO/contents/.keepalive" --jq .sha 2>/dev/null || true)
+            gh api -X PUT "repos/$REPO/contents/.keepalive" \
+              -f message="keepalive" \
+              -f content="$(date -u +%FT%TZ | base64 -w0)" \
+              ${sha:+-f sha="$sha"}
+          fi
